@@ -125,7 +125,7 @@ func pageUploadCB(b *gotgbot.Bot, ctx *ext.Context) error {
 		return nil
 	}
 	clearUserTitle(cb.From.Id)
-	_, err = b.SendMessage(cb.Message.Chat.Id, page.URL, &gotgbot.SendMessageOpts{ReplyToMessageId: 0})
+	_, err = b.SendMessage(cb.Message.Chat.Id, fixURL(page.URL), &gotgbot.SendMessageOpts{ReplyToMessageId: 0})
 	if err != nil {
 		return fmt.Errorf("failed to send pageUploadCB: %w", err)
 	}

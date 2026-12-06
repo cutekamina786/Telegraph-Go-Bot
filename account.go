@@ -32,7 +32,7 @@ func account(b *gotgbot.Bot, ctx *ext.Context) error {
 			infoStr += fmt.Sprintf("\n\n   Author Name: %v", esc(acc.AuthorName))
 		}
 		if acc.AuthURL != "" {
-			infoStr += fmt.Sprintf("\n\n   Auth URL: %v", esc(acc.AuthURL))
+			infoStr += fmt.Sprintf("\n\n   Auth URL: %v", esc(fixURL(acc.AuthURL)))
 		}
 		if acc.AuthorURL != "" {
 			infoStr += fmt.Sprintf("\n\n   Author URL: %v", esc(acc.AuthorURL))

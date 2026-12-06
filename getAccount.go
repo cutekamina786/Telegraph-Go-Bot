@@ -45,7 +45,7 @@ func getAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	infoStr += fmt.Sprintf("\n\n<b>Author Name</b> : %v", esc(acc.AuthorName))
 	infoStr += fmt.Sprintf("\n\n<b>Author URL</b> : %v", esc(acc.AuthorURL))
 	infoStr += fmt.Sprintf("\n\n<b>Total Pages</b> : %v", acc.PageCount)
-	infoStr += fmt.Sprintf("\n\n<b>Authorization URL</b> : %v", esc(acc.AuthURL))
+	infoStr += fmt.Sprintf("\n\n<b>Authorization URL</b> : %v", esc(fixURL(acc.AuthURL)))
 	_, err = ctx.EffectiveMessage.Reply(b, infoStr, &gotgbot.SendMessageOpts{ParseMode: "html", DisableWebPagePreview: true})
 	if err != nil {
 		return fmt.Errorf("failed to send getAccount status message: %w", err)

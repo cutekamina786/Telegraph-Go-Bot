@@ -50,7 +50,7 @@ func newPage(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 		return nil
 	}
-	aboutNewPage := fmt.Sprintf("<b>Created New Page</b> \n\n<b>URL</b> : %v \n\n<b>Path</b> : <code>%v</code>  \n\n<b>Title</b> : %v", pg.URL, pg.Path, esc(pg.Title))
+	aboutNewPage := fmt.Sprintf("<b>Created New Page</b> \n\n<b>URL</b> : %v \n\n<b>Path</b> : <code>%v</code>  \n\n<b>Title</b> : %v", fixURL(pg.URL), pg.Path, esc(pg.Title))
 	_, err = ctx.EffectiveMessage.Reply(b, aboutNewPage, &gotgbot.SendMessageOpts{ParseMode: "html"})
 	if err != nil {
 		return fmt.Errorf("failed to send newPage message: %w", err)

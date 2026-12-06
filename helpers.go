@@ -32,6 +32,18 @@ func truncate(s string, n int) string {
 	return string(r[:n])
 }
 
+// fixURL swaps the old Telegraph hosts (telegra.ph, edit.telegra.ph) for the new graph.org domain.
+var urlFixer = strings.NewReplacer(
+	"https://edit.telegra.ph", "https://graph.org",
+	"http://edit.telegra.ph", "https://graph.org",
+	"https://telegra.ph", "https://graph.org",
+	"http://telegra.ph", "https://graph.org",
+)
+
+func fixURL(s string) string {
+	return urlFixer.Replace(s)
+}
+
 func isNotModified(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "message is not modified")
 }
@@ -150,7 +162,7 @@ func editAccount(change string, b *gotgbot.Bot, ctx *ext.Context) error {
 		infoStr += fmt.Sprintf("\n\n<b>Author Name</b>: %v", esc(acc.AuthorName))
 	}
 	if acc.AuthURL != "" {
-		infoStr += fmt.Sprintf("\n\n<b>Auth URL</b>: %v", esc(acc.AuthURL))
+		infoStr += fmt.Sprintf("\n\n<b>Auth URL</b>: %v", esc(fixURL(acc.AuthURL)))
 	}
 	if acc.AuthorURL != "" {
 		infoStr += fmt.Sprintf("\n\n<b>Author URL</b>: %v", esc(acc.AuthorURL))

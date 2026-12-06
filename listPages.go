@@ -35,7 +35,7 @@ func listPages(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	infoStr := fmt.Sprintf("<b>Total Pages</b> : %v", pList.TotalCount)
 	for i, page := range pList.Pages {
-		infoStr += fmt.Sprintf("\n\n%v) <b>Title</b>: %v \n\n<b>Path</b>: <code>%v</code> \n\n<b>URL</b>: %v \n\n<b>Views</b>: %v", i+1, esc(page.Title), page.Path, page.URL, page.Views)
+		infoStr += fmt.Sprintf("\n\n%v) <b>Title</b>: %v \n\n<b>Path</b>: <code>%v</code> \n\n<b>URL</b>: %v \n\n<b>Views</b>: %v", i+1, esc(page.Title), page.Path, fixURL(page.URL), page.Views)
 	}
 	l := checkIfLengthy(infoStr, b, ctx)
 	if l {

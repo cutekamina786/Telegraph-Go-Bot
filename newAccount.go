@@ -39,7 +39,7 @@ func newAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	accInfoStr := "<b>Account Created</b>"
 	accInfoStr += fmt.Sprintf("\n\n<b>Short Name</b> : %v", esc(acc.ShortName))
 	accInfoStr += fmt.Sprintf("\n\n<b>Access Token</b> : <code>%v</code>", acc.AccessToken)
-	accInfoStr += fmt.Sprintf("\n\n<b>Auth URL</b> : %v", esc(acc.AuthURL))
+	accInfoStr += fmt.Sprintf("\n\n<b>Auth URL</b> : %v", esc(fixURL(acc.AuthURL)))
 	_, err = ctx.EffectiveMessage.Reply(b, accInfoStr, &gotgbot.SendMessageOpts{
 		ParseMode: "html",
 	})

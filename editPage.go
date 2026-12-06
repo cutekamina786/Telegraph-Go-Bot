@@ -52,7 +52,7 @@ func editPage(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 		return nil
 	}
-	abouteditPage := fmt.Sprintf("<b>Edited Page</b> \n\n<b>URL</b> : %v \n\n<b>Path</b> : <code>%v</code> \n\n<b>Title</b> : %v", pg.URL, pg.Path, esc(pg.Title))
+	abouteditPage := fmt.Sprintf("<b>Edited Page</b> \n\n<b>URL</b> : %v \n\n<b>Path</b> : <code>%v</code> \n\n<b>Title</b> : %v", fixURL(pg.URL), pg.Path, esc(pg.Title))
 	_, err = ctx.EffectiveMessage.Reply(b, abouteditPage, &gotgbot.SendMessageOpts{ParseMode: "html"})
 	if err != nil {
 		return fmt.Errorf("failed to send editPage message: %w", err)

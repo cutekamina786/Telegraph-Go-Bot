@@ -116,7 +116,7 @@ func uploadToTelegraph(b *gotgbot.Bot, m *gotgbot.Message) (string, bool) {
 		return "An error occurred while uploading. \n\n" + esc(err.Error()), true
 	}
 	if strings.HasPrefix(res, "http") {
-		return res, false
+		return fixURL(res), false
 	}
-	return "https://telegra.ph/" + strings.TrimLeft(res, "/"), false
+	return "https://graph.org/" + strings.TrimLeft(res, "/"), false
 }
