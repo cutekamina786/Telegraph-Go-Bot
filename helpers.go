@@ -15,9 +15,50 @@ import (
 
 var parseIntFail = "Could not parse %v var. Please check if it's a valid Integer and a valid Chat ID \n"
 
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// esc makes user provided text safe to put inside a Telegram HTML message.
+// Without it, names/titles containing < or & made Telegram reject the whole message.
+func esc(s string) string {
+	return htmlEscaper.Replace(s)
+}
+
+// truncate cuts a string to n characters (not bytes).
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func isNotModified(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "message is not modified")
+}
+
+func isHTMLFile(name string) bool {
+	n := strings.ToLower(name)
+	return strings.HasSuffix(n, ".html") || strings.HasSuffix(n, ".htm")
+}
+
+// cleanPath accepts either a page path or a full telegra.ph link and returns the path.
+func cleanPath(p string) string {
+	p = strings.TrimSpace(p)
+	for _, pre := range []string{"https://telegra.ph/", "http://telegra.ph/", "telegra.ph/", "https://graph.org/", "http://graph.org/", "graph.org/"} {
+		if strings.HasPrefix(p, pre) {
+			p = strings.TrimPrefix(p, pre)
+			break
+		}
+	}
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	return strings.Trim(p, "/")
+}
+
+// Everything after the command (joined by single spaces). Empty if there are no arguments.
 func getString(ctx *ext.Context) string {
-	args := strings.SplitN(strings.TrimSpace(ctx.EffectiveMessage.Text), " ", 2)
-	return args[1]
+	return strings.Join(getArgs(ctx), " ")
 }
 
 func getArgsCount(ctx *ext.Context) int {
@@ -25,40 +66,48 @@ func getArgsCount(ctx *ext.Context) int {
 }
 
 func getArgs(ctx *ext.Context) []string {
-	args := strings.Split(strings.TrimSpace(ctx.EffectiveMessage.Text), " ")
-	_, args = args[0], args[1:]
-	return args
+	args := strings.Fields(ctx.EffectiveMessage.Text)
+	if len(args) == 0 {
+		return nil
+	}
+	return args[1:]
 }
 
+// Returns the access token for an account number (0 = default account).
+// If something other than a number is passed, it is used as the access token itself.
+// The bool is true if the caller should stop (an error message was already sent).
 func getToken(accountNumber string, b *gotgbot.Bot, ctx *ext.Context) (string, bool, error) {
-	if accountNumberIndex, err := strconv.Atoi(accountNumber); err == nil {
-		if accountNumberIndex == 0 {
-			uDB := GetUser(ctx.EffectiveMessage.From.Id)
-			accountNumber = uDB.Account
-			return accountNumber, false, nil
-		}
-		// Get From Tokens
+	if idx, err := strconv.Atoi(accountNumber); err == nil {
 		tokens := GetAllAccounts(ctx.EffectiveMessage.From.Id)
-		if len(tokens) < accountNumberIndex {
-			_, err = ctx.EffectiveMessage.Reply(b, "You don't have that much accounts anyway. Give a valid account number.", &gotgbot.SendMessageOpts{ParseMode: "html"})
+		if idx < 0 || idx >= len(tokens) {
+			_, err = ctx.EffectiveMessage.Reply(b, "You don't have that many accounts. Give a valid account number. See /accounts", &gotgbot.SendMessageOpts{ParseMode: "html"})
 			return "", true, err
 		}
-		// Now of no use as implemented "Default Account"
-		// if accountNumberIndex == 0 {
-		// 	_, err = ctx.EffectiveMessage.Reply(b, "Oh really? You must be a programmer", &gotgbot.SendMessageOpts{ParseMode: "html"})
-		// 	return "", true, err
-		// }
-		accountNumber = tokens[accountNumberIndex]
+		if tokens[idx] == "" {
+			_, err = ctx.EffectiveMessage.Reply(b, "You don't have a default account yet. Send me any message and I'll create one, or use /create.", &gotgbot.SendMessageOpts{ParseMode: "html"})
+			return "", true, err
+		}
+		return tokens[idx], false, nil
 	}
 	return accountNumber, false, nil
 }
 
+// Author name and url of an account. Empty strings if they could not be fetched.
+func getAuthor(token string) (string, string) {
+	acc, err := telegraph.GetAccountInfo(
+		telegraph.GetAccountInfoOpts{
+			AccessToken: token,
+			Fields:      []string{"author_name", "author_url"},
+		},
+	)
+	if err != nil {
+		return "", ""
+	}
+	return acc.AuthorName, acc.AuthorURL
+}
+
 // Edit Account using different values
 func editAccount(change string, b *gotgbot.Bot, ctx *ext.Context) error {
-	status, err := ctx.EffectiveMessage.Reply(b, "Wait...", &gotgbot.SendMessageOpts{})
-	if err != nil {
-		return fmt.Errorf("failed to send editAccount message: %w", err)
-	}
 	args := getArgs(ctx)
 	if len(args) < 2 {
 		_, err := ctx.EffectiveMessage.Reply(b, fmt.Sprintf("Wrong format. You need to pass account number and %v to edit an account.", change), &gotgbot.SendMessageOpts{ParseMode: "html"})
@@ -67,41 +116,44 @@ func editAccount(change string, b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 		return nil
 	}
-	accountNumber := args[0]
-	value := strings.Join(args[1:], " ")
-	accountNumber, con, err := getToken(accountNumber, b, ctx)
+	token, con, err := getToken(args[0], b, ctx)
 	if err != nil {
 		return fmt.Errorf("failed to send editAccount %v tokens message : %w", change, err)
 	}
 	if con {
 		return nil
 	}
+	value := strings.Join(args[1:], " ")
+	status, err := ctx.EffectiveMessage.Reply(b, "Wait...", &gotgbot.SendMessageOpts{})
+	if err != nil {
+		return fmt.Errorf("failed to send editAccount message: %w", err)
+	}
 	infoStr := fmt.Sprintf("<b>Edited Account [%v]</b>", change)
 	var opts telegraph.EditAccountInfoOpts
 	if change == "AuthorURL" {
-		opts = telegraph.EditAccountInfoOpts{AccessToken: accountNumber, AuthorURL: value}
+		opts = telegraph.EditAccountInfoOpts{AccessToken: token, AuthorURL: value}
 	} else if change == "AuthorName" {
-		opts = telegraph.EditAccountInfoOpts{AccessToken: accountNumber, AuthorName: value}
+		opts = telegraph.EditAccountInfoOpts{AccessToken: token, AuthorName: value}
 	} else {
-		opts = telegraph.EditAccountInfoOpts{AccessToken: accountNumber, ShortName: value}
+		opts = telegraph.EditAccountInfoOpts{AccessToken: token, ShortName: value}
 	}
 	acc, err := telegraph.EditAccountInfo(opts)
 	if err != nil {
-		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occured \n\n%v", err), &gotgbot.SendMessageOpts{ParseMode: "html"})
+		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occurred \n\n%v", esc(err.Error())), &gotgbot.SendMessageOpts{ParseMode: "html"})
 		if err != nil {
 			return fmt.Errorf("failed to send editAccount %v message : %w", change, err)
 		}
 		return nil
 	}
-	infoStr += fmt.Sprintf("\n\n<b>Short Name</b>: %v \n\n<b>Access Token</b>: <code>%v</code>", acc.ShortName, accountNumber)
+	infoStr += fmt.Sprintf("\n\n<b>Short Name</b>: %v \n\n<b>Access Token</b>: <code>%v</code>", esc(acc.ShortName), token)
 	if acc.AuthorName != "" {
-		infoStr += fmt.Sprintf("\n\n<b>Author Name</b>: %v", acc.AuthorName)
+		infoStr += fmt.Sprintf("\n\n<b>Author Name</b>: %v", esc(acc.AuthorName))
 	}
 	if acc.AuthURL != "" {
-		infoStr += fmt.Sprintf("\n\n<b>Auth URL</b>: %v", acc.AuthURL)
+		infoStr += fmt.Sprintf("\n\n<b>Auth URL</b>: %v", esc(acc.AuthURL))
 	}
 	if acc.AuthorURL != "" {
-		infoStr += fmt.Sprintf("\n\n<b>Author URL</b>: %v", acc.AuthorURL)
+		infoStr += fmt.Sprintf("\n\n<b>Author URL</b>: %v", esc(acc.AuthorURL))
 	}
 	if acc.PageCount != 0 {
 		infoStr += fmt.Sprintf("\n\n<b>Page Count</b>: %v", acc.PageCount)
@@ -113,38 +165,53 @@ func editAccount(change string, b *gotgbot.Bot, ctx *ext.Context) error {
 	return nil
 }
 
+// If the text is too long for one Telegram message, it is sent as a .txt file instead.
+// Returns true if it was sent as a file (so the caller must not send it again).
 func checkIfLengthy(s string, b *gotgbot.Bot, ctx *ext.Context) bool {
-	if len(s) > 4096 {
-		r := []string{"<b>", "</b>", "<code>", "</code>", "<u>", "</u>", "<i>", "</i>"}
-		for _, j := range r {
-			s = strings.ReplaceAll(s, j, "")
-		}
-		file := fmt.Sprintf("%v_data.txt", ctx.EffectiveMessage.From.Id)
-		f, _ := os.Create(file)
-		f.WriteString(s)
-		defer f.Close()
-		f, _ = os.Open(file)
-		_, err := b.SendDocument(ctx.Message.From.Id, gotgbot.NamedFile{File: f, FileName: "data.txt"}, &gotgbot.SendDocumentOpts{DisableNotification: true, ReplyToMessageId: ctx.Message.MessageId})
-		defer f.Close()
-		if err != nil {
-			fmt.Println(err)
-		}
-		os.Remove(fmt.Sprintf("%v_data.txt", ctx.EffectiveMessage.From.Id))
-		return true
+	if len(s) <= 4096 {
+		return false
 	}
-	return false
+	// Strip the HTML tags and unescape the entities for the plain text file.
+	r := strings.NewReplacer(
+		"<b>", "", "</b>", "",
+		"<code>", "", "</code>", "",
+		"<u>", "", "</u>", "",
+		"<i>", "", "</i>", "",
+		"&lt;", "<", "&gt;", ">", "&amp;", "&",
+	)
+	s = r.Replace(s)
+	file := fmt.Sprintf("%v_data.txt", ctx.EffectiveMessage.From.Id)
+	if err := os.WriteFile(file, []byte(s), 0600); err != nil {
+		fmt.Println(err)
+		return false
+	}
+	defer os.Remove(file)
+	f, err := os.Open(file)
+	if err != nil {
+		fmt.Println(err)
+		return false
+	}
+	defer f.Close()
+	_, err = b.SendDocument(ctx.EffectiveMessage.Chat.Id, gotgbot.NamedFile{File: f, FileName: "data.txt"}, &gotgbot.SendDocumentOpts{DisableNotification: true, ReplyToMessageId: ctx.EffectiveMessage.MessageId})
+	if err != nil {
+		fmt.Println(err)
+	}
+	return true
 }
 
 func toImgTag(a []Img) string {
 	str := ""
 	for _, l := range a { // SayNoToIJ
-		str += fmt.Sprintf(`<img src="%v"><figcaption>%v</figcaption>`, l.Link, l.Caption)
+		str += fmt.Sprintf(`<img src="%v"><figcaption>%v</figcaption>`, l.Link, esc(l.Caption))
 	}
 	return str
 }
 
+// Returns the html content from the replied message (text or .html document).
+// Returns "" (and nil error) if an explanation was already sent to the user.
 func extractHTMLFromReply(b *gotgbot.Bot, ctx *ext.Context) (string, error) {
-	if ctx.EffectiveMessage.ReplyToMessage == nil {
+	reply := ctx.EffectiveMessage.ReplyToMessage
+	if reply == nil {
 		_, err := ctx.EffectiveMessage.Reply(b, "Wrong format. You need to reply to some html content text message or document.", &gotgbot.SendMessageOpts{ParseMode: "html"})
 		if err != nil {
 			return "", fmt.Errorf("failed to send 'no html content' message : %w", err)
@@ -152,22 +219,28 @@ func extractHTMLFromReply(b *gotgbot.Bot, ctx *ext.Context) (string, error) {
 		return "", nil
 	}
 	var content string
-	if ctx.EffectiveMessage.ReplyToMessage.Document != nil {
-		doc := ctx.EffectiveMessage.ReplyToMessage.Document
-		if doc.FileName[len(doc.FileName)-4:] != "html" {
+	if reply.Document != nil {
+		if !isHTMLFile(reply.Document.FileName) {
 			_, err := ctx.EffectiveMessage.Reply(b, "File must be an HTML File. It must end with .html", &gotgbot.SendMessageOpts{ParseMode: "html"})
 			if err != nil {
 				return "", fmt.Errorf("failed to send 'no .html' message : %w", err)
 			}
 			return "", nil
 		}
-		bs, err := downloadFile(ctx.EffectiveMessage.ReplyToMessage.Document.FileId, b)
+		bs, err := downloadFile(reply.Document.FileId, b)
 		if err != nil {
 			return "", fmt.Errorf("failed to download html document : %w", err)
 		}
 		content = string(bs)
 	} else {
-		content = ctx.EffectiveMessage.ReplyToMessage.Text
+		content = reply.Text
+	}
+	if strings.TrimSpace(content) == "" {
+		_, err := ctx.EffectiveMessage.Reply(b, "The message you replied to has no html content. Reply to a text message with HTML or to an .html document.", &gotgbot.SendMessageOpts{ParseMode: "html"})
+		if err != nil {
+			return "", fmt.Errorf("failed to send 'empty html content' message : %w", err)
+		}
+		return "", nil
 	}
 	return content, nil
 }

@@ -12,8 +12,13 @@ import (
 
 // Change This As Per Convenience
 func preWorks(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx.EffectiveMessage == nil || ctx.EffectiveMessage.From == nil {
+		return nil
+	}
 	id := ctx.EffectiveMessage.From.Id
-	AddUser(id)
+	if err := AddUser(id); err != nil {
+		fmt.Printf("Failed to add user %v to database: %v\n", id, err)
+	}
 	if (os.Getenv("MUST_JOIN")) == "" {
 		return nil
 	}
@@ -24,21 +29,29 @@ func preWorks(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	cm, err := b.GetChatMember(c, id)
 	if err != nil {
-		fmt.Println("Failed to send must join message. Please check if MUST_JOIN is a valid Chat ID")
+		fmt.Println("Failed to check MUST_JOIN membership. Please check if MUST_JOIN is a valid Chat ID and the bot is an admin there.")
 		return nil
 	}
-	if cm.GetStatus() == "left" {
-		ch, _ := b.GetChat(c)
+	status := cm.GetStatus()
+	if status == "left" || status == "kicked" {
+		text := "You must join the required chat to use this bot."
+		ch, err := b.GetChat(c)
+		if err == nil {
+			link := ch.InviteLink
+			if link == "" && ch.Username != "" {
+				link = "https://t.me/" + ch.Username
+			}
+			if link != "" {
+				text = fmt.Sprintf(`You must join <a href="%v">%v</a> to use this bot.`, link, esc(ch.Title))
+			} else {
+				text = fmt.Sprintf(`You must join %v to use this bot.`, esc(ch.Title))
+			}
+		}
 		_, err = ctx.EffectiveMessage.Reply(
 			b,
-			fmt.Sprintf(`You must join <a href="%v">%v</a> to use this bot.`, ch.InviteLink, ch.Title),
+			text,
 			&gotgbot.SendMessageOpts{
-				ParseMode: "html",
-				// ReplyMarkup: gotgbot.InlineKeyboardMarkup{
-				// 	InlineKeyboard: [][]gotgbot.InlineKeyboardButton{{
-				// 		{Text: "Join Channel", Url: ""},
-				// 	}},
-				// },
+				ParseMode:             "html",
 				DisableWebPagePreview: true,
 			},
 		)
@@ -51,23 +64,39 @@ func preWorks(b *gotgbot.Bot, ctx *ext.Context) error {
 }
 
 func checkForDefaultAccount(b *gotgbot.Bot, ctx *ext.Context) error {
-	user := ctx.EffectiveMessage.From
-	uDB := GetUser(user.Id)
-	if uDB.Account == "" {
-		shortName := user.FirstName
-		authorURL := ""
-		authorName := shortName
-		if user.Username != "" {
-			shortName = user.Username
-			authorURL = "https://t.me/" + user.Username
-		}
-		acc, _ := telegraph.CreateAccount(telegraph.CreateAccountOpts{ShortName: shortName, AuthorURL: authorURL, AuthorName: authorName})
-		SetDefaultAccount(user.Id, acc.AccessToken)
-		_, err := ctx.EffectiveMessage.Reply(b, defaultAccountMessage, &gotgbot.SendMessageOpts{ParseMode: "html"})
-		if err != nil {
-			return fmt.Errorf("failed to send defaultAccount Message: %v", err)
-		}
+	if ctx.EffectiveMessage == nil || ctx.EffectiveMessage.From == nil {
 		return nil
+	}
+	user := ctx.EffectiveMessage.From
+	uDB, err := getUserChecked(user.Id)
+	if err != nil {
+		// Database problem. Do NOT create a new account now, it would overwrite the real default one.
+		fmt.Printf("Error: '%v', while checking default account\n", err)
+		return nil
+	}
+	if uDB.Account != "" {
+		return nil
+	}
+	shortName := user.FirstName
+	authorURL := ""
+	authorName := user.FirstName
+	if user.Username != "" {
+		shortName = user.Username
+		authorURL = "https://t.me/" + user.Username
+	}
+	// Telegraph limits : short name 1-32, author name 0-128 characters
+	acc, err := telegraph.CreateAccount(telegraph.CreateAccountOpts{ShortName: truncate(shortName, 32), AuthorURL: authorURL, AuthorName: truncate(authorName, 128)})
+	if err != nil {
+		fmt.Printf("Error: '%v', while creating default account\n", err)
+		_, _ = ctx.EffectiveMessage.Reply(b, "I couldn't create your default Telegraph account right now. Please try again in a moment.", &gotgbot.SendMessageOpts{})
+		return nil
+	}
+	if err = SetDefaultAccount(user.Id, acc.AccessToken); err != nil {
+		return nil
+	}
+	_, err = ctx.EffectiveMessage.Reply(b, defaultAccountMessage, &gotgbot.SendMessageOpts{ParseMode: "html"})
+	if err != nil {
+		return fmt.Errorf("failed to send defaultAccount Message: %w", err)
 	}
 	return nil
 }

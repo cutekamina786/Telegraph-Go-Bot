@@ -19,7 +19,8 @@ func logTg(b *gotgbot.Bot, s string) bool {
 		fmt.Printf(parseIntFail, "LOG_CHAT")
 		return false
 	}
-	_, err = b.SendMessage(logGroup, s, &gotgbot.SendMessageOpts{})
+	// Telegram rejects messages longer than 4096 characters
+	_, err = b.SendMessage(logGroup, truncate(s, 4000), &gotgbot.SendMessageOpts{})
 	if err != nil {
 		fmt.Println("Failed to send message to log chat. Please check if LOG_CHAT is a valid Chat ID")
 		return false

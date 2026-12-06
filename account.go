@@ -19,7 +19,7 @@ func account(b *gotgbot.Bot, ctx *ext.Context) error {
 	for i, token := range tokens {
 		acc, err := telegraph.GetAccountInfo(telegraph.GetAccountInfoOpts{AccessToken: token})
 		if err != nil {
-			infoStr = "An Error Occured : " + err.Error()
+			infoStr = "An Error Occurred : " + esc(err.Error())
 			break
 		}
 		if i == 0 {
@@ -27,15 +27,15 @@ func account(b *gotgbot.Bot, ctx *ext.Context) error {
 		} else {
 			infoStr += fmt.Sprintf("\n\n%v)", i)
 		}
-		infoStr += fmt.Sprintf(" Short Name: %v \n\n   Access Token: <code>%v</code>", acc.ShortName, token)
+		infoStr += fmt.Sprintf(" Short Name: %v \n\n   Access Token: <code>%v</code>", esc(acc.ShortName), token)
 		if acc.AuthorName != "" {
-			infoStr += fmt.Sprintf("\n\n   Author Name: %v", acc.AuthorName)
+			infoStr += fmt.Sprintf("\n\n   Author Name: %v", esc(acc.AuthorName))
 		}
 		if acc.AuthURL != "" {
-			infoStr += fmt.Sprintf("\n\n   Auth URL: %v", acc.AuthURL)
+			infoStr += fmt.Sprintf("\n\n   Auth URL: %v", esc(acc.AuthURL))
 		}
 		if acc.AuthorURL != "" {
-			infoStr += fmt.Sprintf("\n\n   Author URL: %v", acc.AuthorURL)
+			infoStr += fmt.Sprintf("\n\n   Author URL: %v", esc(acc.AuthorURL))
 		}
 		if acc.PageCount != 0 {
 			infoStr += fmt.Sprintf("\n\n   Page Count: %v", acc.PageCount)
@@ -43,13 +43,20 @@ func account(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	l := checkIfLengthy(infoStr, b, ctx)
 	if l {
+		status.EditText(b, "The account list is too long, so I sent it as a file.", &gotgbot.EditMessageTextOpts{
+			ChatId:    status.Chat.Id,
+			MessageId: status.MessageId,
+		})
 		return nil
 	}
-	status.EditText(b, infoStr, &gotgbot.EditMessageTextOpts{
+	_, _, err = status.EditText(b, infoStr, &gotgbot.EditMessageTextOpts{
 		ChatId:                status.Chat.Id,
 		MessageId:             status.MessageId,
 		ParseMode:             "html",
 		DisableWebPagePreview: true,
 	})
+	if err != nil {
+		return fmt.Errorf("failed to edit listAccount message: %w", err)
+	}
 	return nil
 }

@@ -27,7 +27,7 @@ func listPages(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	pList, err := telegraph.GetPageList(telegraph.GetPageListOpts{AccessToken: accountNumber, Limit: 200})
 	if err != nil {
-		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occured \n\n%v", err), &gotgbot.SendMessageOpts{ParseMode: "html"})
+		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occurred \n\n%v", esc(err.Error())), &gotgbot.SendMessageOpts{ParseMode: "html"})
 		if err != nil {
 			return fmt.Errorf("failed to send listPages message : %w", err)
 		}
@@ -35,13 +35,13 @@ func listPages(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	infoStr := fmt.Sprintf("<b>Total Pages</b> : %v", pList.TotalCount)
 	for i, page := range pList.Pages {
-		infoStr += fmt.Sprintf("\n\n%v) <b>Title</b>: %v \n\n<b>Path</b>: <code>%v</code> \n\n<b>URL</b>: %v \n\n<b>Views</b>: %v", i+1, page.Title, page.Path, page.URL, page.Views)
+		infoStr += fmt.Sprintf("\n\n%v) <b>Title</b>: %v \n\n<b>Path</b>: <code>%v</code> \n\n<b>URL</b>: %v \n\n<b>Views</b>: %v", i+1, esc(page.Title), page.Path, page.URL, page.Views)
 	}
 	l := checkIfLengthy(infoStr, b, ctx)
 	if l {
 		return nil
 	}
-	_, err = ctx.EffectiveMessage.Reply(b, infoStr, &gotgbot.SendMessageOpts{ParseMode: "html"})
+	_, err = ctx.EffectiveMessage.Reply(b, infoStr, &gotgbot.SendMessageOpts{ParseMode: "html", DisableWebPagePreview: true})
 	if err != nil {
 		return fmt.Errorf("failed to send listPages status message: %w", err)
 	}

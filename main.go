@@ -17,11 +17,38 @@ import (
 func main() {
 	// Needed for Local Deploys
 	godotenv.Load()
-	b, _ := gotgbot.NewBot(os.Getenv("TOKEN"), &gotgbot.BotOpts{
-		Client:      http.Client{},
-		GetTimeout:  gotgbot.DefaultGetTimeout,
-		PostTimeout: gotgbot.DefaultPostTimeout,
-	})
+	token := os.Getenv("TOKEN")
+	if token == "" {
+		panic("TOKEN is not set. Get one from @BotFather and set it as an environment variable.")
+	}
+	if os.Getenv("DATABASE_URL") == "" {
+		panic("DATABASE_URL is not set. Please provide a Postgres connection URL.")
+	}
+	// Bind the port FIRST so Render/Heroku see an open port immediately
+	// (fixes "No open ports detected" and the deploy getting cancelled).
+	startWebServer()
+	startKeepAlive()
+	if err := initDB(); err != nil {
+		panic("Failed to initialise database: " + err.Error())
+	}
+	// Telegram can be slow to answer on free hosts, so retry a few times.
+	var b *gotgbot.Bot
+	var err error
+	for i := 1; i <= 5; i++ {
+		b, err = gotgbot.NewBot(token, &gotgbot.BotOpts{
+			Client:      http.Client{},
+			GetTimeout:  gotgbot.DefaultGetTimeout,
+			PostTimeout: gotgbot.DefaultPostTimeout,
+		})
+		if err == nil {
+			break
+		}
+		fmt.Printf("Failed to create bot (attempt %v/5): %v\n", i, err)
+		time.Sleep(time.Duration(i) * 3 * time.Second)
+	}
+	if err != nil {
+		panic("Failed to create bot. Please check TOKEN: " + err.Error())
+	}
 	updater := ext.NewUpdater(&ext.UpdaterOpts{
 		ErrorLog: nil,
 		DispatcherOpts: ext.DispatcherOpts{
@@ -67,12 +94,16 @@ func main() {
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Equal("direct"), directUploadCB))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Equal("page"), pageUploadCB))
 	// Message Handlers
-	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, preWorks), -1)
+	// Order matters: register the user + must-join check, then make sure a default
+	// account exists BEFORE any command runs, then commands (group 0), then media upload.
+	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, preWorks), -2)
+	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, checkForDefaultAccount), -1)
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, upload), 1)
-	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, checkForDefaultAccount), 2)
 	// Polling
-	err := updater.StartPolling(b, &ext.PollingOpts{
-		Timeout:            11 * time.Second,
+	// Request timeout must be comfortably higher than the long-poll timeout (10s),
+	// otherwise slow networks give "context deadline exceeded" on getUpdates.
+	err = updater.StartPolling(b, &ext.PollingOpts{
+		Timeout:            35 * time.Second,
 		GetUpdatesOpts:     gotgbot.GetUpdatesOpts{Timeout: 10},
 		DropPendingUpdates: true,
 	})

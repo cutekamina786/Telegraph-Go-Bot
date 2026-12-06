@@ -23,6 +23,19 @@ A detailed usage guide can be found here : [Telegraph Page](https://telegra.ph/T
 3. After deploying is complete, tap on "Manage App"
 4. Check the logs to see if your bot is ready!
 
+### Deploy to Render (Web Service)
+
+1. Create a **PostgreSQL** instance and copy its *Internal Database URL*.
+2. Create a **Web Service** from this repo (Runtime: Go).
+   - Build Command: `go build -o bot .`
+   - Start Command: `./bot`
+3. Add environment variables: `TOKEN`, `DATABASE_URL` (and optionally `OWNER_ID`, `LOG_CHAT`, `MUST_JOIN`).
+4. Deploy. The bot opens an HTTP server on Render's `PORT` (so "No open ports detected" is gone) and pings its own `RENDER_EXTERNAL_URL` every 10 minutes so the free instance doesn't fall asleep.
+
+> Only keep **one** running instance per bot token, otherwise Telegram returns `409 Conflict`.
+
+> No `API_ID` / `API_HASH` needed. The bot uses the Telegram Bot API and only needs `TOKEN`.
+
 ### Local Deploying
 
 1. Clone the repo
@@ -54,6 +67,8 @@ A detailed usage guide can be found here : [Telegraph Page](https://telegra.ph/T
 
 #### Non-Mandatory Vars
 
+- `PORT` - Port of the built-in web server. Render/Heroku set it automatically. Defaults to `8080` locally.
+- `KEEP_ALIVE_URL` - Public URL to self-ping every 10 minutes (falls back to `RENDER_EXTERNAL_URL` / `APP_URL`).
 - `OWNER_ID` - Your Telegram ID [Recommended To Set]
 - `LOG_CHAT` - Log errors to a Telegram Group. Must be a Chat ID of format `-10012345678`.
 - `MUST_JOIN` - Telegram Chat where users must join to use the bot. Must be a Chat ID of format `-10012345678`.

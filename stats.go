@@ -25,7 +25,7 @@ func stats(b *gotgbot.Bot, ctx *ext.Context) error {
 	c := UsersCount()
 	_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("Total Users : %v", c), &gotgbot.SendMessageOpts{})
 	if err != nil {
-		return fmt.Errorf("failed to send removeAccount message: %w", err)
+		return fmt.Errorf("failed to send stats message: %w", err)
 	}
 	return nil
 }

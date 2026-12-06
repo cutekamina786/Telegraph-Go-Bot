@@ -27,7 +27,7 @@ func getAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	acc, err := telegraph.GetAccountInfo(telegraph.GetAccountInfoOpts{AccessToken: accountNumber, Fields: []string{"short_name", "page_count", "author_name", "author_url", "auth_url"}})
 	if err != nil {
-		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occured \n\n%v", err), &gotgbot.SendMessageOpts{ParseMode: "html"})
+		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An Error Occurred \n\n%v", esc(err.Error())), &gotgbot.SendMessageOpts{ParseMode: "html"})
 		if err != nil {
 			return fmt.Errorf("failed to send getAccount message : %w", err)
 		}
@@ -41,11 +41,11 @@ func getAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	infoStr := "<b>Account Info</b>"
 	infoStr += fmt.Sprintf("\n\n<b>Access Token</b> : <code>%v</code>", accountNumber)
-	infoStr += fmt.Sprintf("\n\n<b>Short Name</b> : %v", acc.ShortName)
-	infoStr += fmt.Sprintf("\n\n<b>Author Name</b> : %v", acc.AuthorName)
-	infoStr += fmt.Sprintf("\n\n<b>Author URL</b> : %v", acc.AuthorURL)
+	infoStr += fmt.Sprintf("\n\n<b>Short Name</b> : %v", esc(acc.ShortName))
+	infoStr += fmt.Sprintf("\n\n<b>Author Name</b> : %v", esc(acc.AuthorName))
+	infoStr += fmt.Sprintf("\n\n<b>Author URL</b> : %v", esc(acc.AuthorURL))
 	infoStr += fmt.Sprintf("\n\n<b>Total Pages</b> : %v", acc.PageCount)
-	infoStr += fmt.Sprintf("\n\n<b>Authorization URL</b> : %v", acc.AuthURL)
+	infoStr += fmt.Sprintf("\n\n<b>Authorization URL</b> : %v", esc(acc.AuthURL))
 	_, err = ctx.EffectiveMessage.Reply(b, infoStr, &gotgbot.SendMessageOpts{ParseMode: "html", DisableWebPagePreview: true})
 	if err != nil {
 		return fmt.Errorf("failed to send getAccount status message: %w", err)

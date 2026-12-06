@@ -20,7 +20,7 @@ func addAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	token := getArgs(ctx)[0]
 	_, err := telegraph.GetAccountInfo(telegraph.GetAccountInfoOpts{AccessToken: token})
 	if err != nil {
-		text := fmt.Sprintf("An error occurred while checking the account: \n\n%v", err)
+		text := fmt.Sprintf("An error occurred while checking the account: \n\n%v", esc(err.Error()))
 		if err.Error() == "ACCESS_TOKEN_INVALID" {
 			text = "This access token is invalid. Please pass a valid one."
 		}
@@ -47,7 +47,13 @@ func addAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 		return nil
 	}
-	AddAccount(id, token)
+	if err = AddAccount(id, token); err != nil {
+		_, err = ctx.EffectiveMessage.Reply(b, "Failed to save the account in my database. Please try again.", &gotgbot.SendMessageOpts{})
+		if err != nil {
+			return fmt.Errorf("failed to send addAccount message: %w", err)
+		}
+		return nil
+	}
 	_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("Successfully added your account in my database. It's account number is %v", len(tokens)), &gotgbot.
 		SendMessageOpts{ParseMode: "html"})
 	if err != nil {

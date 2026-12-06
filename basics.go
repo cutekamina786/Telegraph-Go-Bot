@@ -10,7 +10,7 @@ import (
 // ------------------- Basic Commands ------------------ //
 
 func start(b *gotgbot.Bot, ctx *ext.Context) error {
-	_, err := ctx.EffectiveMessage.Reply(b, fmt.Sprintf(startMessage, ctx.EffectiveMessage.From.FirstName, b.User.FirstName), &gotgbot.SendMessageOpts{
+	_, err := ctx.EffectiveMessage.Reply(b, fmt.Sprintf(startMessage, esc(ctx.EffectiveMessage.From.FirstName), esc(b.User.FirstName)), &gotgbot.SendMessageOpts{
 		ParseMode: "html",
 		ReplyMarkup: gotgbot.InlineKeyboardMarkup{
 			InlineKeyboard: mainButtons,
@@ -55,7 +55,7 @@ func guide(b *gotgbot.Bot, ctx *ext.Context) error {
 		ParseMode: "html",
 	})
 	if err != nil {
-		return fmt.Errorf("failed to send about message: %w", err)
+		return fmt.Errorf("failed to send guide message: %w", err)
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func html(b *gotgbot.Bot, ctx *ext.Context) error {
 
 var guideLink = "https://telegra.ph/Telegraph-Bot-Usage-Guide-Stark-Bots-02-26"
 
-var htmlTut = "https://geekyweb.tk/docs/html"
+var htmlTut = "https://developer.mozilla.org/en-US/docs/Learn/HTML"
 
 var startMessage = `
 Hey %v 
@@ -165,9 +165,10 @@ var mainButtons = [][]gotgbot.InlineKeyboardButton{
 
 func homeCB(b *gotgbot.Bot, ctx *ext.Context) error {
 	cb := ctx.Update.CallbackQuery
+	cb.Answer(b, &gotgbot.AnswerCallbackQueryOpts{})
 	_, _, err := cb.Message.EditText(
 		b,
-		fmt.Sprintf(startMessage, cb.From.FirstName, b.User.FirstName),
+		fmt.Sprintf(startMessage, esc(cb.From.FirstName), esc(b.User.FirstName)),
 		&gotgbot.EditMessageTextOpts{
 			ParseMode: "html",
 			ReplyMarkup: gotgbot.InlineKeyboardMarkup{
@@ -176,7 +177,7 @@ func homeCB(b *gotgbot.Bot, ctx *ext.Context) error {
 			DisableWebPagePreview: true,
 		},
 	)
-	if err != nil {
+	if err != nil && !isNotModified(err) {
 		return fmt.Errorf("failed to edit homecb text: %w", err)
 	}
 	return nil
@@ -184,6 +185,7 @@ func homeCB(b *gotgbot.Bot, ctx *ext.Context) error {
 
 func helpCB(b *gotgbot.Bot, ctx *ext.Context) error {
 	cb := ctx.Update.CallbackQuery
+	cb.Answer(b, &gotgbot.AnswerCallbackQueryOpts{})
 	_, _, err := cb.Message.EditText(
 		b,
 		helpMessage,
@@ -194,7 +196,7 @@ func helpCB(b *gotgbot.Bot, ctx *ext.Context) error {
 			},
 		},
 	)
-	if err != nil {
+	if err != nil && !isNotModified(err) {
 		return fmt.Errorf("failed to edit helpcb text: %w", err)
 	}
 	return nil
@@ -202,6 +204,7 @@ func helpCB(b *gotgbot.Bot, ctx *ext.Context) error {
 
 func aboutCB(b *gotgbot.Bot, ctx *ext.Context) error {
 	cb := ctx.Update.CallbackQuery
+	cb.Answer(b, &gotgbot.AnswerCallbackQueryOpts{})
 	_, _, err := cb.Message.EditText(
 		b,
 		aboutMessage,
@@ -213,7 +216,7 @@ func aboutCB(b *gotgbot.Bot, ctx *ext.Context) error {
 			DisableWebPagePreview: true,
 		},
 	)
-	if err != nil {
+	if err != nil && !isNotModified(err) {
 		return fmt.Errorf("failed to edit aboutcb text: %w", err)
 	}
 	return nil

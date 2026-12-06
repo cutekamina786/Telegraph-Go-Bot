@@ -21,21 +21,28 @@ func newAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	opts := telegraph.CreateAccountOpts{ShortName: shortName}
 	acc, err := telegraph.CreateAccount(opts)
 	if err != nil {
-		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An error occurred while creating the account: \n\n%v", err), &gotgbot.
+		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("An error occurred while creating the account: \n\n%v", esc(err.Error())), &gotgbot.
 			SendMessageOpts{ParseMode: "html"})
 		if err != nil {
 			return fmt.Errorf("failed to send newAccount message: %w", err)
 		}
 		return nil
 	}
+	// Save first, then tell the user. Otherwise a failed message would lose the account.
+	if err = AddAccount(id, acc.AccessToken); err != nil {
+		_, err = ctx.EffectiveMessage.Reply(b, fmt.Sprintf("The account was created but I couldn't save it in my database. Please save this access token and use /add later: \n\n<code>%v</code>", acc.AccessToken), &gotgbot.SendMessageOpts{ParseMode: "html"})
+		if err != nil {
+			return fmt.Errorf("failed to send newAccount message: %w", err)
+		}
+		return nil
+	}
 	accInfoStr := "<b>Account Created</b>"
-	accInfoStr += fmt.Sprintf("\n\n<b>Short Name</b> : %v", acc.ShortName)
+	accInfoStr += fmt.Sprintf("\n\n<b>Short Name</b> : %v", esc(acc.ShortName))
 	accInfoStr += fmt.Sprintf("\n\n<b>Access Token</b> : <code>%v</code>", acc.AccessToken)
-	accInfoStr += fmt.Sprintf("\n\n<b>Auth URL</b> : %v", acc.AuthURL)
+	accInfoStr += fmt.Sprintf("\n\n<b>Auth URL</b> : %v", esc(acc.AuthURL))
 	_, err = ctx.EffectiveMessage.Reply(b, accInfoStr, &gotgbot.SendMessageOpts{
 		ParseMode: "html",
 	})
-	AddAccount(id, acc.AccessToken)
 	if err != nil {
 		return fmt.Errorf("failed to send newAccount message: %w", err)
 	}

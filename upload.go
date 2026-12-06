@@ -3,20 +3,25 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 	"github.com/StarkBotsIndustries/telegraph/v2"
 )
 
+// Downloads can be slow on free hosts, but must never hang forever.
+var downloadClient = &http.Client{Timeout: 2 * time.Minute}
+
 func upload(b *gotgbot.Bot, ctx *ext.Context) error {
 	str, s := uploadToTelegraph(b, ctx.EffectiveMessage)
 	if str == "" {
 		return nil
 	}
-	b.SendChatAction(ctx.Message.From.Id, "typing")
+	b.SendChatAction(ctx.EffectiveMessage.From.Id, "typing")
 	if s {
 		_, err := ctx.EffectiveMessage.Reply(b, str, &gotgbot.SendMessageOpts{ParseMode: "html"})
 		if err != nil {
@@ -25,11 +30,10 @@ func upload(b *gotgbot.Bot, ctx *ext.Context) error {
 		return nil
 	}
 	userID := ctx.EffectiveMessage.From.Id
-	currentStates := states[userID]
-	states[userID] = append(currentStates, Img{Link: str, Caption: ctx.EffectiveMessage.Caption})
+	total := addState(userID, Img{Link: str, Caption: ctx.EffectiveMessage.Caption})
 	_, err := ctx.EffectiveMessage.Reply(
 		b,
-		fmt.Sprintf("File is ready to Upload. Where do you want me to upload? \n\nIf you don't understand this, just tap on the first option. \n\nTotal Files : %v", len(states[userID])),
+		fmt.Sprintf("File is ready to Upload. Where do you want me to upload? \n\nIf you don't understand this, just tap on the first option. \n\nTotal Files : %v", total),
 		&gotgbot.SendMessageOpts{
 			ReplyMarkup: gotgbot.InlineKeyboardMarkup{
 				InlineKeyboard: uploadButtons,
@@ -48,15 +52,18 @@ func downloadFile(fileId string, b *gotgbot.Bot) ([]byte, error) {
 	if err != nil {
 		return bs, fmt.Errorf("failed to getFile using FileID: %w", err)
 	}
-	r, err := http.Get("https://api.telegram.org/file/bot" + b.Token + "/" + file.FilePath)
+	r, err := downloadClient.Get("https://api.telegram.org/file/bot" + b.Token + "/" + file.FilePath)
 	if err != nil {
 		return bs, fmt.Errorf("failed to get file from servers: %w", err)
 	}
-	bs, err = ioutil.ReadAll(r.Body)
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		return bs, fmt.Errorf("telegram file server returned status %v", r.StatusCode)
+	}
+	bs, err = io.ReadAll(r.Body)
 	if err != nil {
 		return bs, fmt.Errorf("failed to read response while getting file bytes: %w", err)
 	}
-	defer r.Body.Close()
 	return bs, nil
 }
 
@@ -71,8 +78,14 @@ func uploadToTelegraph(b *gotgbot.Bot, m *gotgbot.Message) (string, bool) {
 	} else if m.Audio != nil {
 		return "", false
 	} else if m.Document != nil {
-		if m.Document.FileName[len(m.Document.FileName)-4:] == "html" {
+		if isHTMLFile(m.Document.FileName) {
 			return "", false
+		}
+		mime := strings.ToLower(m.Document.MimeType)
+		if strings.HasPrefix(mime, "video/") {
+			mt = "video"
+		} else if mime != "" && !strings.HasPrefix(mime, "image/") {
+			return "Unsupported file type. Telegraph only accepts images (jpg, png, gif) and mp4 videos up to 5 MB.", true
 		}
 		f = m.Document.FileId
 	} else if m.Video != nil {
@@ -96,12 +109,14 @@ func uploadToTelegraph(b *gotgbot.Bot, m *gotgbot.Message) (string, bool) {
 	}
 	bs, err := downloadFile(f, b)
 	if err != nil {
-		return "An error occurred while downloading. \n\n" + err.Error(), true
+		return "An error occurred while downloading. \n\n" + esc(err.Error()), true
 	}
 	res, err := telegraph.Upload(bytes.NewReader(bs), mt)
 	if err != nil {
-		return "An error occurred while uploading. \n\n" + err.Error(), true
-	} else {
-		return "https://telegra.ph/" + res, false
+		return "An error occurred while uploading. \n\n" + esc(err.Error()), true
 	}
+	if strings.HasPrefix(res, "http") {
+		return res, false
+	}
+	return "https://telegra.ph/" + strings.TrimLeft(res, "/"), false
 }
