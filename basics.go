@@ -73,7 +73,7 @@ func html(b *gotgbot.Bot, ctx *ext.Context) error {
 
 // ---------------------------------------------- //
 
-var guideLink = "https://graph.org/Telegraph-Bot-Usage-Guide-Stark-Bots-02-26"
+var guideLink = "https://t.me/TeamNawaab"
 
 var htmlTut = "https://developer.mozilla.org/en-US/docs/Learn/HTML"
 
@@ -114,19 +114,19 @@ Still here? It's not optional. Go read it.
 `, guideLink)
 
 var aboutMessage = fmt.Sprintf(`
-A telegraph bot by @StarkBots
+A telegraph bot by @SmartBoy_ApnaMS
 
 <b>Language</b> - <a href="https://go.dev">Golang</a>
 
-<b>Telegraph Library</b> - https://github.com/StarkBotsIndustries/telegraph
+<b>Team Nawaab</b> - https://t.me/TeamNawaab
 
-<b>Source Code</b> - <a href="https://github.com/StarkBotsIndustries/Telegraph-Go-Bot">GitHub Repository</a>
+<b>Team Cinderella</b> - <a href="https://t.me/TeamCinderella">2nd Channel</a>
 
 <b>Usage Guide</b> - %v
 
 <b>Telegram Library</b> - <a href="https://github.com/PaulSonOfLars/gotgbot">gotgbot</a>
 
-Developed with ❤️ by @StarkProgrammer
+Developed with ❤️ by @SmartBoy_ApnaMS
 `, guideLink)
 
 var htmlTutMessage = `
@@ -150,14 +150,14 @@ var homeButtons = [][]gotgbot.InlineKeyboardButton{{
 
 var mainButtons = [][]gotgbot.InlineKeyboardButton{
 	{
-		{Text: "✨ Bot Status and More Bots ✨", Url: "https://t.me/StarkBots/7"},
+		{Text: "✨ Bot Status and More Bots ✨", Url: "https://t.me/TeamNawaab"},
 	},
 	{
 		{Text: "How to Use ❔", CallbackData: "help"},
 		{Text: "🎪 About 🎪", CallbackData: "about"},
 	},
 	{
-		{Text: "♥ More Amazing bots ♥", Url: "https://t.me/StarkBots"},
+		{Text: "♥ More Amazing bots ♥", Url: "https://t.me/TeamNawaab"},
 	},
 }
 
