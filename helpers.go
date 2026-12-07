@@ -105,7 +105,11 @@ func getToken(accountNumber string, b *gotgbot.Bot, ctx *ext.Context) (string, b
 }
 
 // Author name and url of an account. Empty strings if they could not be fetched.
+// If AUTHOR_NAME (and optionally AUTHOR_URL) env vars are set, they are used for every page.
 func getAuthor(token string) (string, string) {
+	if n := os.Getenv("AUTHOR_NAME"); n != "" {
+		return n, os.Getenv("AUTHOR_URL")
+	}
 	acc, err := telegraph.GetAccountInfo(
 		telegraph.GetAccountInfoOpts{
 			AccessToken: token,

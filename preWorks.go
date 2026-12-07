@@ -77,12 +77,13 @@ func checkForDefaultAccount(b *gotgbot.Bot, ctx *ext.Context) error {
 	if uDB.Account != "" {
 		return nil
 	}
+	// The user's own name is NOT used as author anymore (it showed up as "by <name>" on every page).
+	// Author is empty unless AUTHOR_NAME / AUTHOR_URL are set.
 	shortName := user.FirstName
-	authorURL := ""
-	authorName := user.FirstName
+	authorURL := os.Getenv("AUTHOR_URL")
+	authorName := os.Getenv("AUTHOR_NAME")
 	if user.Username != "" {
 		shortName = user.Username
-		authorURL = "https://t.me/" + user.Username
 	}
 	// Telegraph limits : short name 1-32, author name 0-128 characters
 	acc, err := telegraph.CreateAccount(telegraph.CreateAccountOpts{ShortName: truncate(shortName, 32), AuthorURL: authorURL, AuthorName: truncate(authorName, 128)})
