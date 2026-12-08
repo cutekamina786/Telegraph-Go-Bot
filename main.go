@@ -81,6 +81,22 @@ func main() {
 	dispatcher.AddHandler(handlers.NewCommand("remove", removeAccount))
 	dispatcher.AddHandler(handlers.NewCommand("get", getAccount))
 	dispatcher.AddHandler(handlers.NewCommand("add", addAccount))
+	// Npost : guided post builder (several spellings so capital letters / typos also work)
+	for _, c := range []string{"npost", "Npost"} {
+		dispatcher.AddHandler(handlers.NewCommand(c, npostStart))
+	}
+	for _, c := range []string{"skip", "Skip"} {
+		dispatcher.AddHandler(handlers.NewCommand(c, npSkip))
+	}
+	for _, c := range []string{"done", "Done"} {
+		dispatcher.AddHandler(handlers.NewCommand(c, npDone))
+	}
+	for _, c := range []string{"cancel", "Cancel"} {
+		dispatcher.AddHandler(handlers.NewCommand(c, npCancel))
+	}
+	for _, c := range []string{"confirm", "Confirm", "cofirm", "Cofirm"} {
+		dispatcher.AddHandler(handlers.NewCommand(c, npConfirmCmd))
+	}
 	// Pages Handlers
 	dispatcher.AddHandler(handlers.NewCommand("page", newPage))
 	dispatcher.AddHandler(handlers.NewCommand("newpage", newPage))
@@ -99,6 +115,7 @@ func main() {
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, preWorks), -2)
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, checkForDefaultAccount), -1)
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, upload), 1)
+	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Private, npTextHandler), 2)
 	// Polling
 	// Request timeout must be comfortably higher than the long-poll timeout (10s),
 	// otherwise slow networks give "context deadline exceeded" on getUpdates.
