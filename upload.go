@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -22,11 +23,11 @@ var downloadClient = &http.Client{Timeout: 3 * time.Minute}
 var uploadClient = &http.Client{Timeout: 3 * time.Minute}
 
 // A normal Telegram bot can download files up to 20 MB only (Bot API limit), so 20 MB is the
-// real maximum. MAX_UPLOAD_MB can lower it (default and cap: 20).
+// real maximum. MAX_UPLOAD_MB can lower it (default and cap: 20). ImgBB itself accepts 32 MB.
 const botAPIDownloadLimitMB = 20
 
 func maxUploadBytes() int64 {
-	mb := int64(20)
+	mb := int64(botAPIDownloadLimitMB)
 	if v := os.Getenv("MAX_UPLOAD_MB"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
 			mb = n
@@ -42,9 +43,9 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
 }
 
-// Instant media -> link. Every image / video sent or forwarded to the bot gets its link
-// immediately, without asking anything. Other files (pdf, py, html, ...) are ignored.
-// While a /Npost session is running, media is added to that post instead.
+// Instant image -> link. Every image sent or forwarded to the bot gets its direct link
+// immediately, without asking anything. Everything else (videos, pdf, py, html, ...) is ignored.
+// While a /Npost session is running, the image is added to that post instead.
 func upload(b *gotgbot.Bot, ctx *ext.Context) error {
 	m := ctx.EffectiveMessage
 	if m == nil || m.From == nil {
@@ -52,24 +53,22 @@ func upload(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	fileID, kind, size, ok := mediaFromMessage(m)
 	if !ok {
-		return nil // Not an image/video, ignore silently
+		return nil // Not an image, ignore silently
 	}
 	if npActive(m.From.Id) {
 		return npHandleMedia(b, ctx, fileID, kind, size)
 	}
 	b.SendChatAction(m.Chat.Id, "typing")
-	status, err := m.Reply(b, "⏳ Processing your media...", &gotgbot.SendMessageOpts{})
+	status, err := m.Reply(b, "⏳ Processing your image...", &gotgbot.SendMessageOpts{})
 	if err != nil {
 		return fmt.Errorf("failed to send upload status message: %w", err)
 	}
-	url, kind, err := processMedia(b, fileID, kind, size)
+	link, _, err := processMedia(b, fileID, kind, size)
 	text := ""
 	if err != nil {
 		text = "❌ <b>Could not create a link</b>\n\n" + esc(err.Error())
-	} else if kind == "video" {
-		text = fmt.Sprintf("🎬 <b>Video URL</b> (.mp4)\n\n%v\n\n<b>Tap to copy:</b>\n<code>%v</code>\n\n<b>HTML tag:</b>\n<code>%v</code>", url, url, esc(fmt.Sprintf(`<video src="%v"></video>`, url)))
 	} else {
-		text = fmt.Sprintf("🖼 <b>Image URL</b>\n\n%v\n\n<b>Tap to copy:</b>\n<code>%v</code>\n\n<b>HTML tag:</b>\n<code>%v</code>", url, url, esc(fmt.Sprintf(`<img src="%v">`, url)))
+		text = fmt.Sprintf("🖼 <b>Image URL</b>\n\n%v\n\n<b>Tap to copy:</b>\n<code>%v</code>\n\n<b>HTML tag:</b>\n<code>%v</code>", link, link, esc(fmt.Sprintf(`<img src="%v">`, link)))
 	}
 	_, _, err = status.EditText(b, text, &gotgbot.EditMessageTextOpts{ChatId: status.Chat.Id, MessageId: status.MessageId, ParseMode: "html", DisableWebPagePreview: err != nil})
 	if err != nil {
@@ -78,8 +77,8 @@ func upload(b *gotgbot.Bot, ctx *ext.Context) error {
 	return nil
 }
 
-// mediaFromMessage tells if the message is an image or a video we can make a link for.
-// kind is "image" or "video". size is the file size in bytes (0 if unknown).
+// mediaFromMessage tells if the message is an image we can make a link for.
+// Returns file id, kind (always "image"), size in bytes (0 if unknown) and ok.
 func mediaFromMessage(m *gotgbot.Message) (string, string, int64, bool) {
 	limit := maxUploadBytes()
 	if len(m.Photo) > 0 {
@@ -91,78 +90,60 @@ func mediaFromMessage(m *gotgbot.Message) (string, string, int64, bool) {
 			}
 		}
 	}
-	if m.Video != nil {
-		mime := strings.ToLower(m.Video.MimeType)
-		if mime != "" && mime != "video/mp4" {
-			return "", "", 0, false // only mp4 videos work inside Telegraph articles
-		}
-		return m.Video.FileId, "video", int64(m.Video.FileSize), true
-	}
-	if m.Animation != nil {
-		mime := strings.ToLower(m.Animation.MimeType)
-		if mime != "" && mime != "video/mp4" && mime != "image/gif" {
-			return "", "", 0, false
-		}
-		return m.Animation.FileId, "video", int64(m.Animation.FileSize), true
-	}
 	if m.Document != nil {
-		// Images/videos sent "as file". Any other file (pdf, py, html, zip...) is ignored.
+		// Images sent "as file". Any other file (pdf, py, html, zip, video...) is ignored.
 		mime := strings.ToLower(m.Document.MimeType)
 		if strings.HasPrefix(mime, "image/") {
 			return m.Document.FileId, "image", int64(m.Document.FileSize), true
-		}
-		if mime == "video/mp4" {
-			return m.Document.FileId, "video", int64(m.Document.FileSize), true
 		}
 	}
 	return "", "", 0, false
 }
 
-// processMedia downloads a Telegram file and uploads it to a file host (see uploadHosts).
-// Returns the final link and the real kind of media ("image" or "video").
-// The error text is meant to be shown to the user.
+// processMedia downloads a Telegram image and uploads it to ImgBB.
+// Returns the direct image link and the kind ("image"). The error text is meant for the user.
 func processMedia(b *gotgbot.Bot, fileID, kind string, size int64) (string, string, error) {
 	limit := maxUploadBytes()
 	if size > limit {
-		return "", kind, fmt.Errorf("This file is %v. The maximum supported size is %v (Telegram bots can't download bigger files). Please send a smaller file.", humanSize(size), humanSize(limit))
+		return "", kind, fmt.Errorf("This image is %v. The maximum supported size is %v (Telegram bots can't download bigger files). Please send a smaller image.", humanSize(size), humanSize(limit))
 	}
 	bs, err := downloadFile(fileID, b)
 	if err != nil {
 		if strings.Contains(err.Error(), "file is too big") {
-			return "", kind, fmt.Errorf("This file is too big for bots to download (max %v MB). Please send a smaller file.", botAPIDownloadLimitMB)
+			return "", kind, fmt.Errorf("This image is too big for bots to download (max %v MB). Please send a smaller image.", botAPIDownloadLimitMB)
 		}
 		return "", kind, fmt.Errorf("download failed: %v", err)
 	}
 	if int64(len(bs)) > limit {
-		return "", kind, fmt.Errorf("This file is %v. The maximum supported size is %v. Please send a smaller file.", humanSize(int64(len(bs))), humanSize(limit))
+		return "", kind, fmt.Errorf("This image is %v. The maximum supported size is %v. Please send a smaller image.", humanSize(int64(len(bs))), humanSize(limit))
 	}
-	contentType, extn, realKind := detectMedia(bs)
+	contentType, extn := detectImage(bs)
 	if contentType == "" {
-		return "", kind, fmt.Errorf("unsupported format. Only jpg, png, gif, webp images and mp4 videos can be uploaded.")
+		return "", kind, fmt.Errorf("unsupported format. Only jpg, png, gif, webp and bmp images are supported.")
 	}
 	link, err := uploadMedia(bs, contentType, extn)
 	if err != nil {
-		return "", realKind, err
+		return "", kind, err
 	}
-	return link, realKind, nil
+	return link, "image", nil
 }
 
 // Looks at the real bytes of the file (more reliable than what Telegram says).
-func detectMedia(bs []byte) (string, string, string) {
+func detectImage(bs []byte) (string, string) {
 	ct := http.DetectContentType(bs)
 	switch ct {
 	case "image/jpeg":
-		return ct, "jpg", "image"
+		return ct, "jpg"
 	case "image/png":
-		return ct, "png", "image"
+		return ct, "png"
 	case "image/gif":
-		return ct, "gif", "image"
+		return ct, "gif"
 	case "image/webp":
-		return ct, "webp", "image"
-	case "video/mp4":
-		return ct, "mp4", "video"
+		return ct, "webp"
+	case "image/bmp":
+		return ct, "bmp"
 	}
-	return "", "", ""
+	return "", ""
 }
 
 const browserUA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -208,82 +189,54 @@ func postFile(endpoint string, fields map[string]string, fileField, fileName, co
 	return strings.TrimSpace(string(body)), resp.StatusCode, nil
 }
 
-// For hosts that answer with the plain link as text.
-func plainLink(body string, status int, err error) (string, error) {
-	if err != nil {
-		return "", err
+// ImgBB API key. Get a free one from https://api.imgbb.com
+func imgbbKey() string {
+	for _, name := range []string{"IMGBB_API_KEY", "IMGBB_KEY"} {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return v
+		}
 	}
-	line := strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
-	if status == http.StatusOK && strings.HasPrefix(line, "http") {
-		return line, nil
+	return ""
+}
+
+// Uploads an image to ImgBB (https://api.imgbb.com) and returns the direct image link,
+// e.g. https://i.ibb.co/abc123/file.jpg
+// Optional env IMGBB_EXPIRATION = seconds after which the image is deleted (60 - 15552000).
+// Default: never deleted.
+func uploadMedia(bs []byte, contentType, extn string) (string, error) {
+	key := imgbbKey()
+	if key == "" {
+		return "", fmt.Errorf("IMGBB_API_KEY is not set. Get a free API key from https://api.imgbb.com and add it as an environment variable.")
 	}
-	return "", fmt.Errorf("HTTP %v: %v", status, truncate(body, 100))
-}
-
-// catbox.moe : permanent, direct links like https://files.catbox.moe/abc123.jpg
-func uploadCatbox(bs []byte, contentType, extn string) (string, error) {
-	body, status, err := postFile("https://catbox.moe/user/api.php", map[string]string{"reqtype": "fileupload"}, "fileToUpload", "file."+extn, contentType, bs)
-	return plainLink(body, status, err)
-}
-
-// litterbox (by catbox) : same API, but files are deleted after 72 hours
-func uploadLitterbox(bs []byte, contentType, extn string) (string, error) {
-	body, status, err := postFile("https://litterbox.catbox.moe/resources/internals/api.php", map[string]string{"reqtype": "fileupload", "time": "72h"}, "fileToUpload", "file."+extn, contentType, bs)
-	return plainLink(body, status, err)
-}
-
-// 0x0.st : direct links like https://0x0.st/AbCd.jpg
-func upload0x0(bs []byte, contentType, extn string) (string, error) {
-	body, status, err := postFile("https://0x0.st", map[string]string{}, "file", "file."+extn, contentType, bs)
-	return plainLink(body, status, err)
-}
-
-// uguu.se : direct links, files are deleted after a few hours
-func uploadUguu(bs []byte, contentType, extn string) (string, error) {
-	body, status, err := postFile("https://uguu.se/upload", map[string]string{}, "files[]", "file."+extn, contentType, bs)
+	fields := map[string]string{}
+	if v := os.Getenv("IMGBB_EXPIRATION"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 60 && n <= 15552000 {
+			fields["expiration"] = strconv.Itoa(n)
+		}
+	}
+	endpoint := "https://api.imgbb.com/1/upload?key=" + url.QueryEscape(key)
+	body, status, err := postFile(endpoint, fields, "image", "file."+extn, contentType, bs)
 	if err != nil {
-		return "", err
+		// never show the API key to users
+		return "", fmt.Errorf("ImgBB upload failed: %v", truncate(strings.ReplaceAll(err.Error(), key, "***"), 160))
 	}
 	var r struct {
-		Files []struct {
+		Data struct {
 			URL string `json:"url"`
-		} `json:"files"`
+		} `json:"data"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	if json.Unmarshal([]byte(body), &r) == nil && len(r.Files) > 0 && strings.HasPrefix(r.Files[0].URL, "http") {
-		return r.Files[0].URL, nil
+	// An error answer can have another shape, so a decoding error is not fatal here
+	_ = json.Unmarshal([]byte(body), &r)
+	if status == http.StatusOK && strings.HasPrefix(r.Data.URL, "http") {
+		return r.Data.URL, nil
 	}
-	return "", fmt.Errorf("HTTP %v: %v", status, truncate(body, 100))
-}
-
-type uploadHost struct {
-	name   string
-	upload func(bs []byte, contentType, extn string) (string, error)
-}
-
-// Tried in this order. The first one that works gives the link.
-// Telegraph / graph.org are NOT used for media links anymore (their upload is disabled).
-var uploadHosts = []uploadHost{
-	{"catbox.moe", uploadCatbox},
-	{"0x0.st", upload0x0},
-	{"litterbox", uploadLitterbox},
-	{"uguu.se", uploadUguu},
-}
-
-func shortErr(err error) string {
-	return truncate(strings.ReplaceAll(err.Error(), "\n", " "), 140)
-}
-
-// Uploads a file and returns its direct public link.
-func uploadMedia(bs []byte, contentType, extn string) (string, error) {
-	errs := []string{}
-	for _, h := range uploadHosts {
-		link, err := h.upload(bs, contentType, extn)
-		if err == nil {
-			return link, nil
-		}
-		errs = append(errs, "• "+h.name+": "+shortErr(err))
+	if r.Error.Message != "" {
+		return "", fmt.Errorf("ImgBB said: %v (HTTP %v)", r.Error.Message, status)
 	}
-	return "", fmt.Errorf("all upload services failed:\n%v", strings.Join(errs, "\n"))
+	return "", fmt.Errorf("ImgBB upload failed (HTTP %v): %v", status, truncate(strings.ReplaceAll(body, key, "***"), 120))
 }
 
 func downloadFile(fileId string, b *gotgbot.Bot) ([]byte, error) {

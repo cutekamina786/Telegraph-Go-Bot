@@ -1,7 +1,7 @@
 package main
 
 // /Npost : guided post builder.
-// Flow: /Npost [account] Title -> description -> images/videos -> text under them
+// Flow: /Npost [account] Title -> description -> images -> text under them
 //       -> (repeat media + text as often as wanted) -> /done -> promo text -> /confirm
 // Media sent while a session is active is uploaded automatically and added to the post.
 
@@ -20,7 +20,7 @@ import (
 
 const (
 	npDesc    = iota + 1 // waiting for the description (or /skip)
-	npMedia              // waiting for images/videos (or /skip, /done)
+	npMedia              // waiting for images (or /skip, /done)
 	npText               // waiting for the text/link shown under the media (or /skip)
 	npPromo              // waiting for the final promo text (or /skip)
 	npConfirm            // waiting for /confirm or /cancel
@@ -28,7 +28,7 @@ const (
 
 type npItem struct {
 	MsgID int64
-	Kind  string // "image" or "video"
+	Kind  string // always "image"
 	URL   string
 }
 
@@ -78,9 +78,9 @@ func npReply(b *gotgbot.Bot, ctx *ext.Context, text string) error {
 
 const npPromptDesc = "📝 <b>Step 1: Description</b>\n\nSend a short description. It will be shown at the top of the post in normal text.\n\nOr send /skip to skip it. Use /cancel anytime to cancel."
 
-const npPromptMedia = "📸 <b>Step 2: Images / Videos</b>\n\nSend or forward your images/videos (up to 5 together works great). I will upload them automatically and keep your order.\n\nOr send /skip to continue without media."
+const npPromptMedia = "📸 <b>Step 2: Images</b>\n\nSend or forward your images (up to 5 together works great). I will upload them automatically and keep your order.\n\nOr send /skip to continue without images."
 
-const npPromptMore = "➕ <b>More images / videos?</b>\n\nSend them now to add another group.\n\n/done - no more media, go to the last promo text\n/skip - add only a text line\n/cancel - cancel the post"
+const npPromptMore = "➕ <b>More images?</b>\n\nSend them now to add another group.\n\n/done - no more images, go to the last promo text\n/skip - add only a text line\n/cancel - cancel the post"
 
 const npPromptText = "🔗 <b>Text / Link</b>\n\nSend the text or link to show right below these media (links become clickable).\n\nOr send /skip for no text."
 
@@ -97,7 +97,7 @@ func npSummary(s *npSession) string {
 		}
 		return "yes"
 	}
-	return fmt.Sprintf("📋 <b>Post Summary</b>\n\n<b>Account:</b> %v\n<b>Title:</b> %v\n<b>Description:</b> %v\n<b>Media:</b> %v in %v group(s)\n<b>Promo text:</b> %v\n\nSend /confirm to create the post or /cancel to cancel.", s.AccountNo, esc(s.Title), yn(s.Desc), media, len(s.Blocks), yn(s.Promo))
+	return fmt.Sprintf("📋 <b>Post Summary</b>\n\n<b>Account:</b> %v\n<b>Title:</b> %v\n<b>Description:</b> %v\n<b>Images:</b> %v in %v group(s)\n<b>Promo text:</b> %v\n\nSend /confirm to create the post or /cancel to cancel.", s.AccountNo, esc(s.Title), yn(s.Desc), media, len(s.Blocks), yn(s.Promo))
 }
 
 // ---------------------------------------------------------------- commands
@@ -293,7 +293,7 @@ func npTextHandler(b *gotgbot.Bot, ctx *ext.Context) error {
 		s.Step = npConfirm
 		reply = npSummary(s)
 	case npMedia:
-		reply = "Please send images/videos now, or use:\n\n/skip - add a text line instead\n/done - go to the last promo text\n/cancel - cancel the post"
+		reply = "Please send images now, or use:\n\n/skip - add a text line instead\n/done - go to the last promo text\n/cancel - cancel the post"
 	default:
 		reply = "Send /confirm to create the post or /cancel to cancel."
 	}
@@ -370,7 +370,7 @@ func npAfterMedia(b *gotgbot.Bot, chatID, userID int64, s *npSession, ver int) {
 	s.Step = npText
 	n := len(s.Cur)
 	npMu.Unlock()
-	text := fmt.Sprintf("✅ <b>%v media added</b> to this group.\n\nYou can still send more images/videos to add to this group.\n\n", n) + npPromptText
+	text := fmt.Sprintf("✅ <b>%v image(s) added</b> to this group.\n\nYou can still send more images to add to this group.\n\n", n) + npPromptText
 	_, err := b.SendMessage(chatID, text, &gotgbot.SendMessageOpts{ParseMode: "html", DisableWebPagePreview: true})
 	if err != nil {
 		fmt.Printf("Failed to send Npost media message: %v\n", err)
@@ -396,7 +396,7 @@ func buildNpostHTML(desc string, blocks []npBlock, promo string) string {
 	return sb.String()
 }
 
-// Consecutive images go into one <figure> (album, max 5). Each video gets its own <figure>.
+// Consecutive images go into one <figure> (album, max 5).
 func npMediaHTML(items []npItem) string {
 	var sb strings.Builder
 	imgs := []string{}
@@ -412,14 +412,9 @@ func npMediaHTML(items []npItem) string {
 		imgs = []string{}
 	}
 	for _, it := range items {
-		if it.Kind == "video" {
+		imgs = append(imgs, it.URL)
+		if len(imgs) == 5 {
 			flush()
-			sb.WriteString(`<figure><video src="` + it.URL + `"></video></figure>`)
-		} else {
-			imgs = append(imgs, it.URL)
-			if len(imgs) == 5 {
-				flush()
-			}
 		}
 	}
 	flush()

@@ -23,6 +23,11 @@
         "required": true,
         "value": ""
       },
+      "IMGBB_API_KEY": {
+        "description": "Free API key from https://api.imgbb.com (used to make image links)",
+        "required": true,
+        "value": ""
+      },
       "OWNER_ID": {
         "description": "Your Telegram ID",
         "required": false,
