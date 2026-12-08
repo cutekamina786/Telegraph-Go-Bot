@@ -174,7 +174,7 @@ var checkClient = &http.Client{Timeout: 8 * time.Second}
 
 // Final public link of an uploaded file, e.g. https://graph.org/file/abc123.jpg
 // MEDIA_BASE_URL (e.g. https://te.legra.ph) forces a domain. Otherwise graph.org is used,
-// and if graph.org can't serve the file, te.legra.ph and then telegra.ph are used.
+// and if graph.org can't serve the file, te.legra.ph is used.
 func mediaURL(src string) string {
 	if strings.HasPrefix(src, "http") {
 		return fixURL(src)
@@ -183,7 +183,7 @@ func mediaURL(src string) string {
 	if base := strings.TrimRight(os.Getenv("MEDIA_BASE_URL"), "/"); base != "" {
 		return base + "/" + path
 	}
-	bases := []string{"https://graph.org", "https://te.legra.ph", "https://telegra.ph"}
+	bases := []string{"https://graph.org", "https://te.legra.ph"}
 	for _, base := range bases {
 		if mediaReachable(base + "/" + path) {
 			return base + "/" + path
@@ -206,17 +206,22 @@ func mediaReachable(u string) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
-var uploadEndpoints = []string{"https://te.legra.ph/upload", "https://telegra.ph/upload", "https://graph.org/upload"}
+var uploadEndpoints = []string{"https://telegra.ph/upload", "https://graph.org/upload", "https://te.legra.ph/upload"}
 
 type uploadVariant struct {
+	field     string // name of the multipart form field
 	userAgent string
 	referer   string
-	plainName bool // send filename without extension, like python clients do
+	plainName bool // send filename without extension, like some python clients do
+	noType    bool // no Content-Type header on the file part (this is what python "requests" does)
 }
 
+// The first variant is exactly what the reference python bot (requests.post(..., files={'files': ...})) sends.
 var uploadVariants = []uploadVariant{
-	{userAgent: browserUA, referer: "https://telegra.ph/", plainName: false},
-	{userAgent: "python-requests/2.31.0", referer: "", plainName: true},
+	{field: "files", userAgent: "python-requests/2.25.1", noType: true},
+	{field: "file", userAgent: browserUA, referer: "https://telegra.ph/"},
+	{field: "files", userAgent: browserUA, referer: "https://telegra.ph/"},
+	{field: "file", userAgent: "python-requests/2.25.1", plainName: true},
 }
 
 func shortErr(err error) string {
@@ -224,7 +229,7 @@ func shortErr(err error) string {
 }
 
 // Uploads a file and returns its public link.
-// 1) Telegraph (te.legra.ph, telegra.ph, graph.org) - gives .../file/xxxx.jpg links.
+// 1) Telegraph (telegra.ph, graph.org, te.legra.ph) - gives .../file/xxxx.jpg links.
 // 2) If Telegraph refuses the upload (it often returns 400 "Unknown error" now), catbox.moe is used.
 func uploadMedia(bs []byte, contentType, extn string) (string, error) {
 	errs := []string{}
@@ -260,8 +265,10 @@ func uploadTo(endpoint string, bs []byte, contentType, extn string, v uploadVari
 	w := multipart.NewWriter(&buf)
 	// The file part needs a real Content-Type, otherwise Telegraph rejects the file.
 	h := make(textproto.MIMEHeader)
-	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%v"`, name))
-	h.Set("Content-Type", contentType)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%v"; filename="%v"`, v.field, name))
+	if !v.noType {
+		h.Set("Content-Type", contentType)
+	}
 	part, err := w.CreatePart(h)
 	if err != nil {
 		return "", err
@@ -293,10 +300,16 @@ func uploadTo(endpoint string, bs []byte, contentType, extn string, v uploadVari
 		return "", fmt.Errorf("network error: %v", err)
 	}
 	var arr []struct {
-		Src string `json:"src"`
+		Src   string `json:"src"`
+		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &arr) == nil && len(arr) > 0 && arr[0].Src != "" {
-		return arr[0].Src, nil
+	if json.Unmarshal(body, &arr) == nil && len(arr) > 0 {
+		if arr[0].Src != "" {
+			return arr[0].Src, nil
+		}
+		if arr[0].Error != "" {
+			return "", fmt.Errorf("HTTP %v: %v", resp.StatusCode, arr[0].Error)
+		}
 	}
 	var e struct {
 		Error string `json:"error"`

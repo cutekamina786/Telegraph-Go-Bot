@@ -5,7 +5,7 @@
 Send or forward any **image** or **mp4 video** to the bot and it instantly replies with a `https://graph.org/file/xxxx.jpg` (or `.mp4`) link. Other files (pdf, py, html...) are ignored.
 
 - Telegram bots can download files up to **20 MB** only, so that is the maximum (`MAX_UPLOAD_MB` can lower it).
-- Telegraph's own upload endpoint is often disabled (HTTP 400 "Unknown error"). The bot tries te.legra.ph, telegra.ph and graph.org first and then falls back to catbox.moe.
+- Telegraph's own upload endpoint is often disabled (HTTP 400 "Unknown error"). The bot tries telegra.ph, graph.org and te.legra.ph first and then falls back to catbox.moe.
 - `MEDIA_BASE_URL` (e.g. `https://te.legra.ph`) forces the domain used for Telegraph file links.
 
 ## /Npost - build a post step by step
