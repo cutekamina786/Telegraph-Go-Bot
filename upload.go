@@ -23,7 +23,6 @@ var uploadClient = &http.Client{Timeout: 3 * time.Minute}
 
 // A normal Telegram bot can download files up to 20 MB only (Bot API limit), so 20 MB is the
 // real maximum. MAX_UPLOAD_MB can lower it (default and cap: 20).
-// Note: Telegraph itself only accepts files up to 5 MB, bigger files go to the catbox.moe fallback.
 const botAPIDownloadLimitMB = 20
 
 func maxUploadBytes() int64 {
@@ -95,7 +94,7 @@ func mediaFromMessage(m *gotgbot.Message) (string, string, int64, bool) {
 	if m.Video != nil {
 		mime := strings.ToLower(m.Video.MimeType)
 		if mime != "" && mime != "video/mp4" {
-			return "", "", 0, false // Telegraph only supports mp4
+			return "", "", 0, false // only mp4 videos work inside Telegraph articles
 		}
 		return m.Video.FileId, "video", int64(m.Video.FileSize), true
 	}
@@ -119,7 +118,7 @@ func mediaFromMessage(m *gotgbot.Message) (string, string, int64, bool) {
 	return "", "", 0, false
 }
 
-// processMedia downloads a Telegram file and uploads it to Telegraph.
+// processMedia downloads a Telegram file and uploads it to a file host (see uploadHosts).
 // Returns the final link and the real kind of media ("image" or "video").
 // The error text is meant to be shown to the user.
 func processMedia(b *gotgbot.Bot, fileID, kind string, size int64) (string, string, error) {
@@ -168,198 +167,123 @@ func detectMedia(bs []byte) (string, string, string) {
 
 const browserUA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
-// Short timeouts for the Telegraph hosts: if one is blocked/dead we move on quickly.
-var tgClient = &http.Client{Timeout: 25 * time.Second}
-var checkClient = &http.Client{Timeout: 8 * time.Second}
-
-// Final public link of an uploaded file, e.g. https://graph.org/file/abc123.jpg
-// MEDIA_BASE_URL (e.g. https://te.legra.ph) forces a domain. Otherwise graph.org is used,
-// and if graph.org can't serve the file, te.legra.ph is used.
-func mediaURL(src string) string {
-	if strings.HasPrefix(src, "http") {
-		return fixURL(src)
-	}
-	path := strings.TrimLeft(src, "/")
-	if base := strings.TrimRight(os.Getenv("MEDIA_BASE_URL"), "/"); base != "" {
-		return base + "/" + path
-	}
-	bases := []string{"https://graph.org", "https://te.legra.ph"}
-	for _, base := range bases {
-		if mediaReachable(base + "/" + path) {
-			return base + "/" + path
+// postFile sends one file as multipart/form-data and returns the response body and HTTP status.
+func postFile(endpoint string, fields map[string]string, fileField, fileName, contentType string, bs []byte) (string, int, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			return "", 0, err
 		}
 	}
-	return bases[0] + "/" + path
-}
-
-func mediaReachable(u string) bool {
-	req, err := http.NewRequest("HEAD", u, nil)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%v"; filename="%v"`, fileField, fileName))
+	h.Set("Content-Type", contentType)
+	part, err := w.CreatePart(h)
 	if err != nil {
-		return false
+		return "", 0, err
 	}
+	if _, err = part.Write(bs); err != nil {
+		return "", 0, err
+	}
+	if err = w.Close(); err != nil {
+		return "", 0, err
+	}
+	req, err := http.NewRequest("POST", endpoint, &buf)
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.Header.Set("User-Agent", browserUA)
-	resp, err := checkClient.Do(req)
+	req.Header.Set("Accept", "*/*")
+	resp, err := uploadClient.Do(req)
 	if err != nil {
-		return false
+		return "", 0, fmt.Errorf("network error: %v", err)
 	}
-	resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 400
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", resp.StatusCode, err
+	}
+	return strings.TrimSpace(string(body)), resp.StatusCode, nil
 }
 
-var uploadEndpoints = []string{"https://telegra.ph/upload", "https://graph.org/upload", "https://te.legra.ph/upload"}
-
-type uploadVariant struct {
-	field     string // name of the multipart form field
-	userAgent string
-	referer   string
-	plainName bool // send filename without extension, like some python clients do
-	noType    bool // no Content-Type header on the file part (this is what python "requests" does)
+// For hosts that answer with the plain link as text.
+func plainLink(body string, status int, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
+	if status == http.StatusOK && strings.HasPrefix(line, "http") {
+		return line, nil
+	}
+	return "", fmt.Errorf("HTTP %v: %v", status, truncate(body, 100))
 }
 
-// The first variant is exactly what the reference python bot (requests.post(..., files={'files': ...})) sends.
-var uploadVariants = []uploadVariant{
-	{field: "files", userAgent: "python-requests/2.25.1", noType: true},
-	{field: "file", userAgent: browserUA, referer: "https://telegra.ph/"},
-	{field: "files", userAgent: browserUA, referer: "https://telegra.ph/"},
-	{field: "file", userAgent: "python-requests/2.25.1", plainName: true},
+// catbox.moe : permanent, direct links like https://files.catbox.moe/abc123.jpg
+func uploadCatbox(bs []byte, contentType, extn string) (string, error) {
+	body, status, err := postFile("https://catbox.moe/user/api.php", map[string]string{"reqtype": "fileupload"}, "fileToUpload", "file."+extn, contentType, bs)
+	return plainLink(body, status, err)
+}
+
+// litterbox (by catbox) : same API, but files are deleted after 72 hours
+func uploadLitterbox(bs []byte, contentType, extn string) (string, error) {
+	body, status, err := postFile("https://litterbox.catbox.moe/resources/internals/api.php", map[string]string{"reqtype": "fileupload", "time": "72h"}, "fileToUpload", "file."+extn, contentType, bs)
+	return plainLink(body, status, err)
+}
+
+// 0x0.st : direct links like https://0x0.st/AbCd.jpg
+func upload0x0(bs []byte, contentType, extn string) (string, error) {
+	body, status, err := postFile("https://0x0.st", map[string]string{}, "file", "file."+extn, contentType, bs)
+	return plainLink(body, status, err)
+}
+
+// uguu.se : direct links, files are deleted after a few hours
+func uploadUguu(bs []byte, contentType, extn string) (string, error) {
+	body, status, err := postFile("https://uguu.se/upload", map[string]string{}, "files[]", "file."+extn, contentType, bs)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		Files []struct {
+			URL string `json:"url"`
+		} `json:"files"`
+	}
+	if json.Unmarshal([]byte(body), &r) == nil && len(r.Files) > 0 && strings.HasPrefix(r.Files[0].URL, "http") {
+		return r.Files[0].URL, nil
+	}
+	return "", fmt.Errorf("HTTP %v: %v", status, truncate(body, 100))
+}
+
+type uploadHost struct {
+	name   string
+	upload func(bs []byte, contentType, extn string) (string, error)
+}
+
+// Tried in this order. The first one that works gives the link.
+// Telegraph / graph.org are NOT used for media links anymore (their upload is disabled).
+var uploadHosts = []uploadHost{
+	{"catbox.moe", uploadCatbox},
+	{"0x0.st", upload0x0},
+	{"litterbox", uploadLitterbox},
+	{"uguu.se", uploadUguu},
 }
 
 func shortErr(err error) string {
 	return truncate(strings.ReplaceAll(err.Error(), "\n", " "), 140)
 }
 
-// Uploads a file and returns its public link.
-// 1) Telegraph (telegra.ph, graph.org, te.legra.ph) - gives .../file/xxxx.jpg links.
-// 2) If Telegraph refuses the upload (it often returns 400 "Unknown error" now), catbox.moe is used.
+// Uploads a file and returns its direct public link.
 func uploadMedia(bs []byte, contentType, extn string) (string, error) {
 	errs := []string{}
-	for _, endpoint := range uploadEndpoints {
-		host := strings.TrimSuffix(strings.TrimPrefix(endpoint, "https://"), "/upload")
-		var hostErr error
-		for _, v := range uploadVariants {
-			src, err := uploadTo(endpoint, bs, contentType, extn, v)
-			if err == nil {
-				return mediaURL(src), nil
-			}
-			hostErr = err
-			if strings.HasPrefix(err.Error(), "network error") {
-				break // host unreachable, the other variant won't help
-			}
+	for _, h := range uploadHosts {
+		link, err := h.upload(bs, contentType, extn)
+		if err == nil {
+			return link, nil
 		}
-		errs = append(errs, "• "+host+": "+shortErr(hostErr))
+		errs = append(errs, "• "+h.name+": "+shortErr(err))
 	}
-	link, err := uploadCatbox(bs, contentType, extn)
-	if err == nil {
-		return link, nil
-	}
-	errs = append(errs, "• catbox.moe: "+shortErr(err))
 	return "", fmt.Errorf("all upload services failed:\n%v", strings.Join(errs, "\n"))
-}
-
-func uploadTo(endpoint string, bs []byte, contentType, extn string, v uploadVariant) (string, error) {
-	name := "file." + extn
-	if v.plainName {
-		name = "file"
-	}
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	// The file part needs a real Content-Type, otherwise Telegraph rejects the file.
-	h := make(textproto.MIMEHeader)
-	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%v"; filename="%v"`, v.field, name))
-	if !v.noType {
-		h.Set("Content-Type", contentType)
-	}
-	part, err := w.CreatePart(h)
-	if err != nil {
-		return "", err
-	}
-	if _, err = part.Write(bs); err != nil {
-		return "", err
-	}
-	if err = w.Close(); err != nil {
-		return "", err
-	}
-	req, err := http.NewRequest("POST", endpoint, &buf)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	req.Header.Set("User-Agent", v.userAgent)
-	req.Header.Set("Accept", "*/*")
-	if v.referer != "" {
-		req.Header.Set("Referer", v.referer)
-		req.Header.Set("Origin", strings.TrimRight(v.referer, "/"))
-	}
-	resp, err := tgClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("network error: %v", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", fmt.Errorf("network error: %v", err)
-	}
-	var arr []struct {
-		Src   string `json:"src"`
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(body, &arr) == nil && len(arr) > 0 {
-		if arr[0].Src != "" {
-			return arr[0].Src, nil
-		}
-		if arr[0].Error != "" {
-			return "", fmt.Errorf("HTTP %v: %v", resp.StatusCode, arr[0].Error)
-		}
-	}
-	var e struct {
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(body, &e) == nil && e.Error != "" {
-		return "", fmt.Errorf("HTTP %v: %v", resp.StatusCode, e.Error)
-	}
-	return "", fmt.Errorf("HTTP %v: %v", resp.StatusCode, truncate(strings.TrimSpace(string(body)), 100))
-}
-
-// catbox.moe: free anonymous hosting with direct links (https://files.catbox.moe/xxxxxx.jpg)
-func uploadCatbox(bs []byte, contentType, extn string) (string, error) {
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	if err := w.WriteField("reqtype", "fileupload"); err != nil {
-		return "", err
-	}
-	h := make(textproto.MIMEHeader)
-	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="fileToUpload"; filename="file.%v"`, extn))
-	h.Set("Content-Type", contentType)
-	part, err := w.CreatePart(h)
-	if err != nil {
-		return "", err
-	}
-	if _, err = part.Write(bs); err != nil {
-		return "", err
-	}
-	if err = w.Close(); err != nil {
-		return "", err
-	}
-	req, err := http.NewRequest("POST", "https://catbox.moe/user/api.php", &buf)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	req.Header.Set("User-Agent", browserUA)
-	resp, err := uploadClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("network error: %v", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	text := strings.TrimSpace(string(body))
-	if resp.StatusCode == http.StatusOK && strings.HasPrefix(text, "https://") {
-		return text, nil
-	}
-	return "", fmt.Errorf("HTTP %v: %v", resp.StatusCode, truncate(text, 100))
 }
 
 func downloadFile(fileId string, b *gotgbot.Bot) ([]byte, error) {
