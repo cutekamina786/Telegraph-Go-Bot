@@ -105,7 +105,7 @@ Still here? It's not optional. Go read it.
 /remove - Remove an account
 /editpage - Edit a Page
 /page - Create a new page
-/Npost - Let the bot build a post step by step (images and text)
+/Npost - Let the bot build a post step by step (images, videos and text)
 /newpage - Alias for 'page'
 /pages - List pages for a particular account
 /views - Get views of a particular page
